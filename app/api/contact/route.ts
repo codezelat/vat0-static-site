@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-// Contact form API endpoint with Brevo (Sendinblue) email integration
+// Contact form API endpoint with Resend email integration
 // and Cloudflare Turnstile verification
 
 interface ContactFormData {
@@ -19,6 +19,7 @@ async function verifyTurnstile(token: string): Promise<boolean> {
   try {
     const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
       method: "POST",
+      signal: AbortSignal.timeout(10_000),
       headers: {
         "Content-Type": "application/json",
       },
@@ -29,21 +30,25 @@ async function verifyTurnstile(token: string): Promise<boolean> {
     });
 
     const data = await response.json();
-    return data.success === true;
+    if (!response.ok || data.success !== true) {
+      console.error("Turnstile verification rejected:", { status: response.status, codes: data["error-codes"] });
+      return false;
+    }
+    return true;
   } catch (error) {
     console.error("Turnstile verification error:", error);
     return false;
   }
 }
 
-// Brevo (Sendinblue) email sender
-async function sendEmailViaBrevo(data: ContactFormData & { submittedAt: string }): Promise<void> {
-  const BREVO_API_KEY = process.env.BREVO_API_KEY;
+// Resend email sender
+async function sendEmailViaResend(data: ContactFormData & { submittedAt: string }): Promise<void> {
+  const RESEND_API_KEY = process.env.RESEND_API_KEY;
   const TO_EMAIL = process.env.CONTACT_EMAIL || "info@vat0.lk";
   const FROM_EMAIL = process.env.FROM_EMAIL || "noreply@vat0.lk";
 
-  if (!BREVO_API_KEY) {
-    throw new Error("BREVO_API_KEY not configured");
+  if (!RESEND_API_KEY) {
+    throw new Error("RESEND_API_KEY not configured");
   }
 
   const serviceLabels: Record<string, string> = {
@@ -62,6 +67,15 @@ async function sendEmailViaBrevo(data: ContactFormData & { submittedAt: string }
     "100k-plus": "$100,000+",
     "discuss": "Prefer to discuss",
   };
+
+  const htmlEntities: Record<string, string> = {
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  };
+  const escaped = Object.fromEntries(
+    Object.entries(data).map(([key, value]) => [
+      key, String(value).replace(/[&<>"']/g, (char) => htmlEntities[char]),
+    ])
+  );
 
   const htmlContent = `
 <!DOCTYPE html>
@@ -89,37 +103,37 @@ async function sendEmailViaBrevo(data: ContactFormData & { submittedAt: string }
   </div>
   <div class="content">
     <div style="text-align: center; margin-bottom: 25px;">
-      <span class="badge">${serviceLabels[data.serviceInterest] || data.serviceInterest}</span>
+      <span class="badge">${serviceLabels[data.serviceInterest] || escaped.serviceInterest}</span>
     </div>
     
     <div class="field">
       <div class="field-label">Full Name</div>
-      <div class="field-value">${data.fullName}</div>
+      <div class="field-value">${escaped.fullName}</div>
     </div>
     
     <div class="field">
       <div class="field-label">Company</div>
-      <div class="field-value">${data.company}</div>
+      <div class="field-value">${escaped.company}</div>
     </div>
     
     <div class="field">
       <div class="field-label">Email</div>
-      <div class="field-value"><a href="mailto:${data.email}">${data.email}</a></div>
+      <div class="field-value"><a href="mailto:${escaped.email}">${escaped.email}</a></div>
     </div>
     
     <div class="field">
       <div class="field-label">Phone</div>
-      <div class="field-value">${data.phone || "Not provided"}</div>
+      <div class="field-value">${escaped.phone || "Not provided"}</div>
     </div>
     
     <div class="field">
       <div class="field-label">Budget Range</div>
-      <div class="field-value">${data.budgetRange ? budgetLabels[data.budgetRange] || data.budgetRange : "Not specified"}</div>
+      <div class="field-value">${data.budgetRange ? budgetLabels[data.budgetRange] || escaped.budgetRange : "Not specified"}</div>
     </div>
     
     <div class="field">
       <div class="field-label">Message</div>
-      <div class="message-box">${data.message.replace(/\n/g, "<br>")}</div>
+      <div class="message-box">${escaped.message.replace(/\n/g, "<br>")}</div>
     </div>
     
     <div class="footer">
@@ -149,71 +163,54 @@ ${data.message}
 Submitted: ${new Date(data.submittedAt).toLocaleString()}
   `.trim();
 
-  const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+  const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
+    signal: AbortSignal.timeout(15_000),
     headers: {
       "Content-Type": "application/json",
-      "api-key": BREVO_API_KEY,
+      Authorization: `Bearer ${RESEND_API_KEY}`,
     },
     body: JSON.stringify({
-      sender: {
-        email: FROM_EMAIL,
-        name: "VAT0 Website",
-      },
-      to: [
-        {
-          email: TO_EMAIL,
-          name: "VAT0 Team",
-        },
-      ],
-      replyTo: {
-        email: data.email,
-        name: data.fullName,
-      },
+      from: `VAT0 Website <${FROM_EMAIL}>`,
+      to: [TO_EMAIL],
+      reply_to: data.email,
       subject: `New Inquiry: ${data.fullName} from ${data.company}`,
-      htmlContent,
-      textContent,
+      html: htmlContent,
+      text: textContent,
     }),
   });
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}));
-    console.error("Brevo API error:", errorData);
-    throw new Error(`Brevo API error: ${response.status}`);
+    console.error("Resend API error:", { status: response.status, code: errorData.name });
+    throw new Error(`Resend API error: ${response.status}`);
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
-    const body: ContactFormData = await request.json();
-
-    // Validate required fields
-    const requiredFields: (keyof ContactFormData)[] = [
-      "fullName",
-      "company",
-      "email",
-      "serviceInterest",
-      "message",
-      "turnstileToken",
-    ];
-
-    for (const field of requiredFields) {
-      if (!body[field] || (typeof body[field] === "string" && !body[field].trim())) {
-        return NextResponse.json(
-          { error: `Missing required field: ${field}` },
-          { status: 400 }
-        );
+    let input: unknown;
+    try {
+      input = await request.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const fields = input as Record<string, unknown>;
+    const limits = { fullName: 200, company: 200, email: 254, phone: 50, serviceInterest: 100, budgetRange: 100, message: 10000, turnstileToken: 2048 };
+    const normalized: Record<string, string> = {};
+    for (const [field, limit] of Object.entries(limits)) {
+      const value = fields[field];
+      const optional = field === "phone" || field === "budgetRange";
+      if (optional && value === undefined) continue;
+      if (typeof value !== "string" || (!optional && !value.trim()) || value.length > limit) {
+        return NextResponse.json({ error: `Invalid field: ${field}` }, { status: 400 });
       }
+      normalized[field] = value.trim();
     }
-
-    // Verify Cloudflare Turnstile
-    const isHuman = await verifyTurnstile(body.turnstileToken);
-    if (!isHuman) {
-      return NextResponse.json(
-        { error: "Security verification failed. Please try again." },
-        { status: 403 }
-      );
-    }
+    const body = normalized as unknown as ContactFormData;
 
     // Validate email format
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -232,6 +229,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (!process.env.RESEND_API_KEY?.trim() || !process.env.CLOUDFLARE_TURNSTILE_SECRET_KEY?.trim()) {
+      console.error("Contact form configuration missing");
+      return NextResponse.json(
+        { error: "Contact form is temporarily unavailable. Please email info@vat0.lk." },
+        { status: 503 }
+      );
+    }
+
+    if (!await verifyTurnstile(body.turnstileToken)) {
+      return NextResponse.json(
+        { error: "Security verification failed. Please complete the new verification and try again." },
+        { status: 403 }
+      );
+    }
+
     // Prepare submission data
     const submissionData = {
       ...body,
@@ -240,36 +252,14 @@ export async function POST(request: NextRequest) {
       submittedAt: new Date().toISOString(),
     };
 
-    // Log submission (for debugging)
-    console.log("Contact Form Submission:", {
-      name: submissionData.fullName,
-      company: submissionData.company,
-      email: submissionData.email,
-      service: submissionData.serviceInterest,
-      timestamp: submissionData.submittedAt,
-    });
-
-    // Send email via Brevo
+    // Send email via Resend
     try {
-      await sendEmailViaBrevo(submissionData);
+      await sendEmailViaResend(submissionData);
     } catch (emailError) {
       console.error("Email sending failed:", emailError);
       
-      // If Brevo is not configured, still accept the form but log it
-      if (!process.env.BREVO_API_KEY) {
-        console.log("BREVO_API_KEY not set - form submitted but no email sent");
-        return NextResponse.json(
-          { 
-            success: true, 
-            warning: "Form received but email not sent (Brevo not configured)",
-            data: { submittedAt: submissionData.submittedAt }
-          },
-          { status: 200 }
-        );
-      }
-      
       return NextResponse.json(
-        { error: "Failed to send email. Please try again later." },
+        { error: "Unable to send your message. Please try again later or email info@vat0.lk." },
         { status: 500 }
       );
     }

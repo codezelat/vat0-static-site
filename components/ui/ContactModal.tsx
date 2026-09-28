@@ -147,6 +147,9 @@ export default function ContactModal({ isOpen, onClose }: ContactModalProps) {
   const [turnstileToken, setTurnstileToken] = useState<string>("");
   const [turnstileError, setTurnstileError] = useState<string>("");
   const [turnstileReady, setTurnstileReady] = useState(false);
+  const [submissionError, setSubmissionError] = useState("");
+  const submitting = useRef(false);
+  const showForm = status !== "success";
   const turnstileWidgetId = useRef<string | null>(null);
 
   // Lock body scroll when modal is open
@@ -154,7 +157,7 @@ export default function ContactModal({ isOpen, onClose }: ContactModalProps) {
 
   // Initialize Turnstile when script loads
   useEffect(() => {
-    if (!isOpen || !turnstileReady || !window.turnstile || !TURNSTILE_SITE_KEY) return;
+    if (!isOpen || !showForm || !turnstileReady || !window.turnstile || !TURNSTILE_SITE_KEY) return;
 
     // Render Turnstile widget
     const container = document.getElementById("turnstile-container");
@@ -163,12 +166,13 @@ export default function ContactModal({ isOpen, onClose }: ContactModalProps) {
       turnstileWidgetId.current = window.turnstile.render(container, {
         sitekey: TURNSTILE_SITE_KEY,
         theme: "dark",
-        size: "normal",
+        size: "flexible",
         callback: (token: string) => {
           setTurnstileToken(token);
           setTurnstileError("");
         },
         "error-callback": () => {
+          setTurnstileToken("");
           setTurnstileError("Security verification failed. Please refresh and try again.");
         },
         "expired-callback": () => {
@@ -182,8 +186,10 @@ export default function ContactModal({ isOpen, onClose }: ContactModalProps) {
       if (turnstileWidgetId.current && window.turnstile) {
         window.turnstile.remove(turnstileWidgetId.current);
       }
+      turnstileWidgetId.current = null;
+      setTurnstileToken("");
     };
-  }, [isOpen, turnstileReady]);
+  }, [isOpen, showForm, turnstileReady]);
 
   // ============================================================================
   // VALIDATION
@@ -249,6 +255,7 @@ export default function ContactModal({ isOpen, onClose }: ContactModalProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting.current) return;
 
     // Check Turnstile
     if (!turnstileToken) {
@@ -266,7 +273,9 @@ export default function ContactModal({ isOpen, onClose }: ContactModalProps) {
 
     if (!validateForm()) return;
 
+    submitting.current = true;
     setStatus("loading");
+    setSubmissionError("");
 
     try {
       const response = await fetch("/api/contact", {
@@ -280,9 +289,9 @@ export default function ContactModal({ isOpen, onClose }: ContactModalProps) {
         }),
       });
 
-      const result = await response.json();
+      const result = await response.json().catch(() => null);
 
-      if (response.ok) {
+      if (response.ok && result?.success === true) {
         setStatus("success");
         setFormData({
           fullName: "",
@@ -295,18 +304,20 @@ export default function ContactModal({ isOpen, onClose }: ContactModalProps) {
         });
         setTurnstileToken("");
         setTouched({});
-        // Reset Turnstile
-        if (window.turnstile && turnstileWidgetId.current) {
-          window.turnstile.reset(turnstileWidgetId.current);
-        }
       } else {
         setStatus("error");
-        if (result.error) {
-          console.error("Submission error:", result.error);
-        }
+        setSubmissionError(result?.error || "Unable to send your message. Please try again or email info@vat0.lk.");
       }
     } catch {
       setStatus("error");
+      setSubmissionError("Connection interrupted. Delivery could not be confirmed. Please try again or email info@vat0.lk.");
+    } finally {
+      submitting.current = false;
+      // Siteverify consumes tokens even when the subsequent email request fails.
+      setTurnstileToken("");
+      if (window.turnstile && turnstileWidgetId.current !== null) {
+        window.turnstile.reset(turnstileWidgetId.current);
+      }
     }
   };
 
@@ -322,6 +333,7 @@ export default function ContactModal({ isOpen, onClose }: ContactModalProps) {
       message: "",
     });
     setErrors({});
+    setSubmissionError("");
     setTouched({});
     setTurnstileToken("");
     setTurnstileError("");
@@ -373,9 +385,13 @@ export default function ContactModal({ isOpen, onClose }: ContactModalProps) {
         <>
           {/* Turnstile Script */}
           <Script
-            src="https://challenges.cloudflare.com/turnstile/v0/api.js"
-            strategy="lazyOnload"
-            onLoad={() => setTurnstileReady(true)}
+            src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
+            strategy="afterInteractive"
+            onReady={() => setTurnstileReady(true)}
+            onError={() => {
+              setTurnstileToken("");
+              setTurnstileError("Security verification could not load. Please refresh or email info@vat0.lk.");
+            }}
           />
 
           <motion.div
@@ -615,9 +631,9 @@ export default function ContactModal({ isOpen, onClose }: ContactModalProps) {
                           </span>
                         </div>
                         <div id="turnstile-container" className="min-h-[65px]" />
-                        {turnstileError && (
+                        {(!TURNSTILE_SITE_KEY || turnstileError) && (
                           <p className="mt-2 text-[10px] text-red-400 flex items-center gap-1">
-                            <span>⚠</span> {turnstileError}
+                            <span>⚠</span> {!TURNSTILE_SITE_KEY ? "Security verification is unavailable. Please email info@vat0.lk." : turnstileError}
                           </p>
                         )}
                       </div>
@@ -640,8 +656,8 @@ export default function ContactModal({ isOpen, onClose }: ContactModalProps) {
                         </button>
                         
                         {status === "error" && (
-                          <p className="mt-2 text-center text-xs text-red-400">
-                            Transmission failed. Please try again.
+                          <p role="alert" className="mt-2 text-center text-xs text-red-400">
+                            {submissionError}
                           </p>
                         )}
                       </div>

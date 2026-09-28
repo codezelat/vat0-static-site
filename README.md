@@ -113,7 +113,7 @@ vat0-static-site/
 │
 ├── app/                              # Next.js App Router
 │   ├── api/                          # API Routes
-│   │   └── contact/                  # Contact form handler with Brevo email
+│   │   └── contact/                  # Contact form handler with Resend email
 │   ├── privacy/                      # Privacy Policy page
 │   ├── terms/                        # Terms of Service page
 │   ├── globals.css                   # CSS custom properties, Lenis styles
@@ -344,7 +344,7 @@ The conversion section — designed to command action:
 **Clicking the button opens the Contact Modal with:**
 - 8-field professional form (Name, Company, Email, Phone, Service, Budget, Message)
 - Cloudflare Turnstile spam protection
-- Brevo email integration
+- Resend email integration
 - Success/error states
 
 <br />
@@ -452,7 +452,7 @@ cp .env.example .env.local
 
 | Variable | Description | How to Get |
 |----------|-------------|------------|
-| `BREVO_API_KEY` | Sendinblue API key for contact emails | [brevo.com](https://www.brevo.com) → Settings → API Keys |
+| `RESEND_API_KEY` | Resend API key for contact emails | [resend.com](https://resend.com) → Settings → API Keys |
 | `CLOUDFLARE_TURNSTILE_SECRET_KEY` | Server-side secret for spam protection | [Cloudflare Dashboard](https://dash.cloudflare.com) → Turnstile |
 | `NEXT_PUBLIC_CLOUDFLARE_TURNSTILE_SITE_KEY` | Client-side site key for Turnstile | Same as above |
 
@@ -463,13 +463,14 @@ cp .env.example .env.local
 | `CONTACT_EMAIL` | info@vat0.lk | Where contact form submissions are sent |
 | `FROM_EMAIL` | noreply@vat0.lk | Sender address for automated emails |
 
-### Setting Up Brevo (Email)
+### Setting Up Resend (Email)
 
-1. Sign up at [brevo.com](https://www.brevo.com)
+1. Sign up at [resend.com](https://resend.com)
 2. Go to **Settings** → **API Keys**
-3. Create a new key with **"Transactional emails"** permission
-4. Copy the key to `BREVO_API_KEY`
-5. (Optional) Verify your domain for better deliverability
+3. Create a new key with **"Sending access"** permission
+4. Copy the key to `RESEND_API_KEY`
+5. Add and verify the sender domain in Resend before sending
+6. Set these variables in Vercel Production and redeploy for changes to take effect
 
 ### Setting Up Cloudflare Turnstile (Spam Protection)
 
