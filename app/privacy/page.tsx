@@ -35,7 +35,7 @@ export default function PrivacyPolicy() {
             <strong>VaultZero Security</strong> (&quot;VAT0&quot;, &quot;we&quot;, &quot;us&quot;, or &quot;our&quot;) is 
             a cybersecurity consultancy operated by <strong>Codezela Technologies (Pvt) Ltd</strong>, 
             a company registered in <strong>Sri Lanka</strong> under company registration number 
-            PV00218349. We are committed to protecting your privacy and ensuring the security of your 
+            PV00249608. We are committed to protecting your privacy and ensuring the security of your 
             personal data.
           </p>
           <p className="mb-4">
